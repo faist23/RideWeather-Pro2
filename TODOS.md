@@ -101,3 +101,25 @@ Numeric stride on HR/power chart time axes; replaced invalid SF Symbols `exclama
 - AirNow forecasts that carry only a category (`aqi: -1`) are ignored; consider mapping the category to an AQI floor.
 - Watch AQI cache ignores location.
 - Dead `userFTP`/`userWeight` keys; `ObservableObject` → `@Observable` migration; stray `print`s; formatters created repeatedly; `URLSession` timeouts; very large files.
+
+---
+
+## Training Load & FTP History (December 2026)
+
+### ~~AI insight quotes the wrong TSB~~ DONE
+Unsynced days were stored as rest days, and the AI got a summary loaded before the sync. Zeros now stop at the last successful sync, and the summary reloads before the AI call.
+
+### ~~Lost workouts~~ DONE
+HealthKit read errors counted as "no workouts", and incremental syncs could overwrite a two-ride day with only the later ride. Errors now fail the sync; syncs re-read whole days.
+
+### ~~Reload rescored old rides with today's FTP~~ DONE
+Settings > FTP History keeps dated FTPs; Recalculate Training Load rescores all rides. Verified on device: TSB +2.8, all 460 days consistent.
+
+### Verify on device
+- [ ] The next AI insight quotes the same TSB as Key Metrics
+- [ ] Strava FTP is read on a Fitness tab sync (`lastSeenStravaFTP` is set), and a later change adds an entry
+
+### Open
+- With Garmin as the wellness source, the AI gets raw HealthKit readiness (`healthManager.readiness`) while the screen shows the Garmin-adjusted `viewModel.readiness`.
+- Garmin sync loads only the latest 100 activities, so Recalculate cannot rescore older ones.
+- Rides sync automatically only when the Fitness tab first loads after launch; the watch shows the last known day's TSB until then.

@@ -78,6 +78,13 @@ Two conventions coexist — convert once at the boundary and never divide twice:
 ### Ride Analysis Weather
 - Weather sampling prefers the head unit's recorded ambient temperature (FIT `temperature` field, Strava `temp` stream, Garmin `airTemperatureCelcius` sample field — misspelled upstream) over WeatherKit's gridded historical values, which can lag actual surface heating by several degrees; WeatherKit remains the fallback and the source for wind/humidity/pressure.
 
+### Training Load
+- **Zero TSS means "checked, no ride", never "unknown".** `TrainingLoadManager.fillMissingDays()` fills zeros only through the last successful sync (`lastTrainingLoadSync`); later days are drawn as projected. Filling through today once inflated TSB from +2.4 to +10.8 until the next sync. Manual entry fills through today because there is no service to check. A failed fetch must report failure, not an empty result, or its days become false rest days.
+- **The AI reads the same summary as the chart.** Reload it (`updateSummaryOnly()`) after every sync and right before calling `AIInsightsManager`; never gate that reload on readiness changing.
+- **Syncs overwrite whole days**, so fetch windows start at midnight (`syncWindowStart`); a mid-day start drops the day's earlier rides.
+- **Score rides with the FTP in effect that day** (`FTPHistory.shared.watts(on:)`), never today's. `AppSettings.functionalThresholdPower` is the current value and equals the entry in effect today. Strava exposes only the current FTP, so `recordStrava` acts only when it changes; the first read is a baseline.
+- **Tests:** run `scripts/training-load-harness/run.sh` whenever touching `TrainingLoadManager`, `TrainingLoadViewModel` or `FTPHistory`. It extracts `TrainingLoadViewModel` from `TrainingLoadView.swift`, so keep that class last in the file.
+
 ### Gradient Units
 - `TerrainSegment.gradient` (ride analysis and pacing comparison) is a **percent** (e.g. `13.4` for a 13.4% grade), never a 0–1 fraction. Display it without multiplying by 100, and write comparison thresholds in percent (`> 3`, not `> 0.03`) — a double-scaled display once showed a 13.4% grade as "1336.2%", and fraction-style thresholds silently sent every segment through the climb-physics branch.
 - Route pacing (`PacingEngine`) grades are 0–1 fractions and are multiplied by 100 at display; don't move values between the two pipelines without converting.
