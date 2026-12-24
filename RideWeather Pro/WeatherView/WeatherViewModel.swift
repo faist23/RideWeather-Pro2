@@ -63,15 +63,20 @@ class WeatherViewModel: ObservableObject {
         pendingSettingsSave = nil
 
         guard !immediately else {
-            UserDefaultsManager.shared.saveSettings(settings)
+            persistSettings()
             return
         }
         pendingSettingsSave = Task { [weak self] in
             try? await Task.sleep(for: Self.settingsSaveDelay)
             guard !Task.isCancelled, let self else { return }
             self.pendingSettingsSave = nil
-            UserDefaultsManager.shared.saveSettings(self.settings)
+            self.persistSettings()
         }
+    }
+
+    private func persistSettings() {
+        UserDefaultsManager.shared.saveSettings(settings)
+        FTPHistory.shared.recordCurrent(watts: settings.functionalThresholdPower)
     }
 
     /// Writes any debounced settings change now. Call when the app leaves the
@@ -206,6 +211,11 @@ class WeatherViewModel: ObservableObject {
     init() {
         self.settings = UserDefaultsManager.shared.loadSettings()
         self.averageSpeedInput = String(settings.averageSpeed)
+
+        // Rides already synced were scored with this FTP, so keep it before it can change.
+        if UserDefaults.standard.object(forKey: "lastTrainingLoadSync") != nil {
+            FTPHistory.shared.seedIfEmpty(watts: settings.functionalThresholdPower)
+        }
 
         networkMonitor.$isConnected
             .receive(on: DispatchQueue.main)

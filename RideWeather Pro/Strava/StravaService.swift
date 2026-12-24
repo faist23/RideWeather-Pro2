@@ -38,6 +38,7 @@ struct StravaDetailedAthlete: Codable {
     let firstname: String?
     let lastname: String?
     let weight: Double? // Weight is in kilograms
+    let ftp: Int? // Watts; nil when the athlete has not set it
 }
 
 // MARK: - Strava Activity Models
@@ -542,6 +543,11 @@ class StravaService: NSObject, ObservableObject, ASWebAuthenticationPresentation
     func fetchAthleteWeight() async throws -> Double? {
         let athlete = try await fetchDetailedAthlete()
         return athlete.weight
+    }
+    
+    /// Fetches the FTP set in the athlete's Strava profile, in watts, or nil if not set.
+    func fetchAthleteFTP() async throws -> Int? {
+        try await fetchDetailedAthlete().ftp
     }
     
     /// ADD THIS HELPER FUNCTION (or make fetchAthleteWeight do all this)

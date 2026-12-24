@@ -147,6 +147,11 @@ struct SettingsView: View {
             } else {
                 powerProfileSettings
             }
+            
+            // Always shown: training load uses FTP in both speed modes
+            NavigationLink("FTP History") {
+                FTPHistoryView()
+            }
         }
     }
     

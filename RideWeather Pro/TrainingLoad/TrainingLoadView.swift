@@ -289,9 +289,12 @@ struct TrainingLoadView: View {
                 viewModel.loadPeriod(selectedPeriod, forceReload: true)
                 
                 Task {
+                    var trainingSyncFailed = false
+                    
                     // Sync training load if needed
                     if trainingSync.needsSync && (stravaService.isAuthenticated || garminService.isAuthenticated || healthManager.isAuthorized) {
                         await syncBothTrainingAndWellness()
+                        trainingSyncFailed = trainingSync.needsSync
                     }
                     
                     // Wellness will be synced above, but if ONLY wellness needs sync, do it separately
@@ -302,6 +305,14 @@ struct TrainingLoadView: View {
                             days: 7
                         )
                     }
+                    
+                    guard !trainingSyncFailed else {
+                        print("🤖 AI Insights: Skipped - training sync failed, load data may be out of date")
+                        return
+                    }
+                    
+                    // The AI must see the same training load the chart shows
+                    viewModel.updateSummaryOnly()
                     
                     // Generate AI insights with wellness data
                     await aiInsightsManager.analyzeWithWellness(
@@ -355,6 +366,11 @@ struct TrainingLoadView: View {
                 
                 print("📊 TrainingLoadView: Readiness changed, refreshing")
                 viewModel.refresh(readiness: newValue)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .trainingLoadRecalculated)) { _ in
+                trainingSync.loadSyncDate()
+                viewModel.updateSummaryOnly()
+                viewModel.loadPeriod(selectedPeriod, forceReload: true)
             }
             .onReceive(NotificationCenter.default.publisher(for: .dataSourceChanged)) { _ in
                 Task {
@@ -513,7 +529,15 @@ struct TrainingLoadView: View {
 
     /// Syncs both training load AND wellness data together
     private func syncBothTrainingAndWellness(startDate: Date? = nil) async {
-        // 1. Sync Training Load
+        // 1. Pick up an FTP change from Strava first, so new rides are scored with it.
+        // Best effort: a failed read is retried on the next sync.
+        if stravaService.isAuthenticated,
+           let watts = try? await stravaService.fetchAthleteFTP(),
+           FTPHistory.shared.recordStrava(watts: watts) {
+            weatherViewModel.settings.functionalThresholdPower = watts
+        }
+        
+        // Sync Training Load
         await trainingSync.syncFromConfiguredSource(
             stravaService: stravaService,
             garminService: garminService,
@@ -1340,6 +1364,9 @@ class TrainingLoadViewModel: ObservableObject {
     }
     
     func refresh(readiness: PhysiologicalReadiness?) {
+        // Always reload training load: a sync can change it while readiness stays the same
+        updateSummaryOnly()
+        
         // Skip if readiness hasn't meaningfully changed
         if let lastProcessed = lastProcessedReadiness,
            let current = readiness,

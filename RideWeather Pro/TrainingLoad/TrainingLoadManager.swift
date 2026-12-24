@@ -436,7 +436,9 @@ class TrainingLoadManager {
         return "Continue with balanced training. Mix hard and easy days appropriately."
     }
     
-    /// Ensures we have data for every day (fills gaps with zero TSS)
+    /// Fills rideless days with zero TSS, but only through the last day a sync
+    /// actually checked. Unchecked days are unknown, not rest days: counting them
+    /// as zero inflates TSB until the next sync.
     func fillMissingDays() {
         var loads = loadAllDailyLoads()
         guard !loads.isEmpty else { return }
@@ -447,10 +449,17 @@ class TrainingLoadManager {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
         
+        // Manual entry, or never synced: there is no service to check against.
+        let lastSync = UserDefaults.standard.object(forKey: "lastTrainingLoadSync") as? Date
+        let isManual = DataSourceManager.shared.configuration.trainingLoadSource == .manual
+        let checkedThrough = isManual ? today : calendar.startOfDay(for: lastSync ?? today)
+        let lastRideDay = sortedLoads.last(where: { $0.rideCount > 0 || $0.tss > 0 })?.date ?? firstDate
+        let lastDay = min(today, max(checkedThrough, lastRideDay))
+        
         var currentDate = firstDate
         var filledLoads: [DailyTrainingLoad] = []
         
-        while currentDate <= today {
+        while currentDate <= lastDay {
             if let existing = sortedLoads.first(where: { calendar.isDate($0.date, inSameDayAs: currentDate) }) {
                 filledLoads.append(existing)
             } else {
@@ -462,7 +471,7 @@ class TrainingLoadManager {
         let recalculated = recalculateMetrics(for: filledLoads)
         saveDailyLoads(recalculated)
         
-        print("✅ Training Load: Filled to \(recalculated.count) days (\(firstDate.formatted(date: .abbreviated, time: .omitted)) to today)")
+        print("✅ Training Load: Filled to \(recalculated.count) days (\(firstDate.formatted(date: .abbreviated, time: .omitted)) to \(lastDay.formatted(date: .abbreviated, time: .omitted)))")
     }
     
     func debugPrintLoadData() {
@@ -522,7 +531,12 @@ class TrainingLoadManager {
         var previousATL = latestLoad.atl ?? 0
         var previousCTL = latestLoad.ctl ?? 0
         
-        for i in 1...days {
+        // Start right after the last known day, so unsynced days are drawn as projected.
+        let uncheckedDays = calendar.dateComponents([.day], from: calendar.startOfDay(for: latestLoad.date), to: today).day ?? 0
+        let firstOffset = 1 - uncheckedDays
+        guard firstOffset <= days else { return [] }
+        
+        for i in firstOffset...days {
             guard let futureDate = calendar.date(byAdding: .day, value: i, to: today) else { continue }
             
             let todayTSS = 0.0

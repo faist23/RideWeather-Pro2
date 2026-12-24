@@ -153,6 +153,8 @@ class UnifiedTrainingLoadSync: ObservableObject {
                 lastSyncDate = Date()
                 UserDefaults.standard.set(lastSyncDate, forKey: "lastTrainingLoadSync")
                 needsSync = false
+                // After the date is saved: rideless days through today are now confirmed.
+                trainingLoadManager.fillMissingDays()
             }
             
         } catch {
@@ -163,12 +165,22 @@ class UnifiedTrainingLoadSync: ObservableObject {
         isSyncing = false
     }
     
+    /// Whole days only, because a sync overwrites each day's totals. An incremental
+    /// sync also re-reads the day before, for rides uploaded after the last sync.
+    private func syncWindowStart(requested: Date?) -> Date {
+        let calendar = Calendar.current
+        let start = requested
+            ?? lastSyncDate.flatMap { calendar.date(byAdding: .day, value: -1, to: $0) }
+            ?? calendar.date(byAdding: .day, value: -90, to: Date())!
+        return calendar.startOfDay(for: start)
+    }
+    
     // MARK: - 1. Strava Sync Implementation
     private func syncFromStrava(stravaService: StravaService, userFTP: Double, userLTHR: Double?, startDate: Date?) async {
         syncStatus = "Syncing from Strava..."
         syncProgress = 0.1
         do {
-            let syncStart = startDate ?? lastSyncDate ?? Calendar.current.date(byAdding: .day, value: -90, to: Date())!
+            let syncStart = syncWindowStart(requested: startDate)
             let stravaActivities = try await stravaService.fetchAllActivitiesForTrainingLoad(startDate: syncStart)
             guard !stravaActivities.isEmpty else {
                 syncStatus = "No new Strava activities"
@@ -251,10 +263,16 @@ class UnifiedTrainingLoadSync: ObservableObject {
         syncStatus = "Analyzing HealthKit..."
         syncProgress = 0.1
         
-        let syncStart = startDate ?? lastSyncDate ?? Calendar.current.date(byAdding: .day, value: -90, to: Date())!
+        let syncStart = syncWindowStart(requested: startDate)
         let syncEnd = Date()
         
-        let workouts = await healthManager.fetchWorkouts(startDate: syncStart, endDate: syncEnd)
+        let workouts: [HKWorkout]
+        do {
+            workouts = try await healthManager.fetchWorkouts(startDate: syncStart, endDate: syncEnd)
+        } catch {
+            syncStatus = "HealthKit sync failed: \(error.localizedDescription)"
+            return
+        }
         
         guard !workouts.isEmpty else {
             syncStatus = "No new HealthKit workouts"
@@ -333,6 +351,7 @@ class UnifiedTrainingLoadSync: ObservableObject {
     // MARK: - Common Processing Logic
     private func processActivities(_ activities: [UniversalActivity], userFTP: Double, userLTHR: Double?) async {
         syncStatus = "Updating metrics..."
+        FTPHistory.shared.seedIfEmpty(watts: Int(userFTP))
         var dailyData: [Date: (tss: Double, rideCount: Int, distance: Double, duration: TimeInterval)] = [:]
         
         // 1. ✅ NEW: Find the latest precise date from all activities
@@ -341,7 +360,8 @@ class UnifiedTrainingLoadSync: ObservableObject {
         for activity in activities {
             let calendar = Calendar.current
             let activityDate = calendar.startOfDay(for: activity.startDate)
-            let tss = activity.calculateTSS(userFTP: userFTP, userLTHR: userLTHR)
+            let ftpThatDay = FTPHistory.shared.watts(on: activity.startDate) ?? userFTP
+            let tss = activity.calculateTSS(userFTP: ftpThatDay, userLTHR: userLTHR)
             
             if var existing = dailyData[activityDate] {
                 existing.tss += tss
@@ -357,7 +377,6 @@ class UnifiedTrainingLoadSync: ObservableObject {
         // 2. ✅ UPDATED: Pass the precise date to the manager
         trainingLoadManager.updateBatchLoads(dailyData, latestPreciseDate: latestActivityDate)
         
-        trainingLoadManager.fillMissingDays()
         syncProgress = 1.0
     }
     
@@ -421,16 +440,16 @@ typealias TrainingLoadSyncManager = UnifiedTrainingLoadSync
 extension HealthKitManager {
     
     /// Fetches workouts from HealthKit within a date range
-    func fetchWorkouts(startDate: Date, endDate: Date) async -> [HKWorkout] {
+    func fetchWorkouts(startDate: Date, endDate: Date) async throws -> [HKWorkout] {
         guard isAuthorized else { return [] }
         let workoutType = HKObjectType.workoutType()
         let predicate = HKQuery.predicateForSamples(withStart: startDate, end: endDate, options: .strictStartDate)
         let sortDescriptor = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: false)
-        return await withCheckedContinuation { continuation in
+        return try await withCheckedThrowingContinuation { continuation in
             let query = HKSampleQuery(sampleType: workoutType, predicate: predicate, limit: HKObjectQueryNoLimit, sortDescriptors: [sortDescriptor]) { _, samples, error in
                 if let error = error {
                     print("HealthKit: Error fetching workouts: \(error.localizedDescription)")
-                    continuation.resume(returning: [])
+                    continuation.resume(throwing: error)
                 } else {
                     continuation.resume(returning: (samples as? [HKWorkout]) ?? [])
                 }

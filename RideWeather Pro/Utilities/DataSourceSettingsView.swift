@@ -393,7 +393,7 @@ struct DataSourceSettingsView: View {
             stravaService: stravaService,
             garminService: garminService,
             healthManager: healthManager,
-            userFTP: 200,
+            userFTP: Double(UserDefaultsManager.shared.loadSettings().functionalThresholdPower),
             userLTHR: nil,
             startDate: Calendar.current.date(byAdding: .day, value: -90, to: Date())
         )

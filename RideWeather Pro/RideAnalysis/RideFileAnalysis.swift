@@ -382,6 +382,8 @@ class RideFileAnalyzer {
         heartRateGraphData: [GraphableDataPoint]? = nil,
         elevationGraphData: [GraphableDataPoint]? = nil
     ) async -> RideAnalysis {
+        // Score the ride with the FTP in effect that day, not today's.
+        let ftp = dataPoints.first.flatMap { FTPHistory.shared.watts(on: $0.timestamp) } ?? ftp
         
         // Filter valid power data
         let validPoints = dataPoints.filter {
